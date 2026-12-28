@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Stellar Storefront — Non-Custodial E-Commerce on Stellar</title>
+<meta name="description" content="Sell products and get paid in XLM or USDC on Stellar. Non-custodial checkout with SEP-7 payment links, order memos and on-chain payment verification."/>
+<style>
+:root{--bg:#0b1020;--card:#141b33;--line:#26325c;--text:#eef2ff;--muted:#aab6d8;--gold:#ffd166;--green:#3ddc97;--red:#ff7b7b}
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:24px}
+main{max-width:1080px;margin:0 auto}h1{font-size:34px;margin:0 0 4px}h2{font-size:20px}
+.sub,.note{color:var(--muted)}.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;margin:16px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+.product{background:#0f1630;border:1px solid var(--line);border-radius:14px;padding:16px}
+.thumb{height:110px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:34px;font-weight:800;color:#201600;margin-bottom:12px}
+.price{color:var(--gold);font-weight:800;font-size:20px}
+button{background:var(--gold);color:#201600;font-weight:700;border:none;padding:11px 16px;border-radius:10px;cursor:pointer;font-size:15px}
+button.ghost{background:transparent;color:var(--gold);border:1px solid var(--gold)}
+input,select{font-size:15px;padding:11px;border-radius:10px;border:1px solid #33427a;background:var(--bg);color:#fff}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.grow{flex:1;min-width:200px}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}
+td:last-child,th:last-child{text-align:right}.scroll{overflow-x:auto}
+.stat{background:#0f1630;border:1px solid var(--line);border-radius:14px;padding:16px}
+.stat .label{color:var(--muted);font-size:13px}.stat .value{font-size:26px;font-weight:800}
+code{background:#0f1630;padding:2px 6px;border-radius:6px;word-break:break-all}
+footer{color:var(--muted);font-size:13px;margin:28px 0}a{color:var(--gold)}
+</style></head><body><main>
+<h1>Stellar Storefront</h1>
+<p class="sub">E-commerce that settles on Stellar. Buyers pay the merchant's own wallet in XLM or USDC — the store never holds funds or keys.</p>
+
+<div class="card"><h2>Merchant setup</h2>
+<div class="row">
+<input id="merchant" class="grow" placeholder="Merchant Stellar address (G...) — payments go here"/>
+<select id="asset"><option value="XLM">XLM</option><option value="USDC">USDC</option></select>
+<select id="net"><option value="mainnet">Mainnet</option><option value="testnet">Testnet</option></select>
+</div>
+<p class="note">Demo catalogue below. Add your own products in the merchant dashboard. Never enter a secret key — only the public G... address.</p>
+</div>
+
+<div class="card"><h2>Products</h2><div class="grid" id="products"></div></div>
+
+<div class="card"><h2>Cart</h2><div id="cart" class="note">Cart is empty.</div>
+<div class="row" style="margin-top:12px"><button id="checkout">Checkout with Stellar</button>
+<button class="ghost" id="clearCart">Clear cart</button></div>
+<div id="paybox"></div></div>
+
+<div class="card"><h2>Verify a payment</h2>
+<div class="row"><input id="txhash" class="grow" placeholder="Paste the payment transaction hash"/>
+<button id="verify">Verify on-chain</button></div><p id="verifymsg" class="note"></p></div>
+
+<div class="card"><h2>Merchant dashboard</h2>
+<div class="grid" id="stats"></div>
+<h2 style="margin-top:20px">Add product</h2>
+<div class="row"><input id="pname" placeholder="Product name"/><input id="pprice" type="number" step="0.0000001" min="0" placeholder="Price"/>
+<button id="addProduct">Add product</button></div>
+<h2 style="margin-top:20px">Orders</h2><div class="scroll" id="orders"></div>
+<div class="row" style="margin-top:12px"><button class="ghost" id="exportCsv">Export orders CSV</button></div>
+</div>
+
+<footer>Open source by <a href="https://github.com/bbstarlabs/stellar-storefront">Bbstar Labs</a>.
+Payments are verified against the public Stellar ledger via Horizon. This demo stores products and orders in your browser only.</footer>
+</main>
+<script type="module">
+import { cartTotals, orderMemo, sep7PayUri, looksLikeAccountAddress, ordersToCsv } from './src/shop.js';
+const $=id=>document.getElementById(id);
+const USDC_ISSUER='GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+const HORIZON={mainnet:'https://horizon.stellar.org',testnet:'https://horizon-testnet.stellar.org'};
+const COLORS=['#ffd166','#3ddc97','#6ea8ff','#ff7b7b','#c792ea','#4dd0e1'];
+let products=JSON.parse(localStorage.getItem('sf-products')||'null')||[
+ {name:'Stellar Hoodie',price:25,desc:'Premium hoodie, worldwide shipping'},
+ {name:'Data Analyst Template Pack',price:15,desc:'Excel dashboards and report templates'},
+ {name:'Landing Page Build',price:60,desc:'Responsive animated landing page'},
+ {name:'Soroban Contract Review',price:40,desc:'TTL and storage review for your contract'},
+ {name:'Fee Calculator Pro Guide',price:5,desc:'Seller fee optimisation ebook'},
+ {name:'Store Setup Service',price:90,desc:'We set up your Stellar storefront'},
+];
+let cart=[], orders=JSON.parse(localStorage.getItem('sf-orders')||'[]');
+const save=()=>{localStorage.setItem('sf-products',JSON.stringify(products));localStorage.setItem('sf-orders',JSON.stringify(orders));};
+const asset=()=>$('asset').value;
+function renderProducts(){
+ $('products').innerHTML=products.map((p,i)=>`<div class="product">
+ <div class="thumb" style="background:${COLORS[i%COLORS.length]}">${p.name.split(' ').map(w=>w[0]).join('').slice(0,2)}</div>
+ <strong>${p.name}</strong><p class="note">${p.desc||''}</p>
+ <div class="price">${p.price} ${asset()}</div>
+ <button data-add="${i}" style="margin-top:10px">Add to cart</button></div>`).join('');
+ document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{
+   const p=products[+b.dataset.add]; const found=cart.find(c=>c.name===p.name);
+   found?found.qty++:cart.push({name:p.name,price:p.price,qty:1}); renderCart();});
+}
+function renderCart(){
+ const t=cartTotals(cart);
+ $('cart').innerHTML=cart.length?`<div class="scroll"><table>${t.lines.map(l=>`<tr><td>${l.name} × ${l.qty}</td><td>${l.lineTotal} ${asset()}</td></tr>`).join('')}
+ <tr><td><strong>Total</strong></td><td><strong>${t.total} ${asset()}</strong></td></tr></table></div>`:'Cart is empty.';
+}
+function renderDashboard(){
+ const paid=orders.filter(o=>o.status==='paid');
+ const revenue=paid.reduce((s,o)=>s+o.total,0);
+ $('stats').innerHTML=`
+ <div class="stat"><div class="label">Orders</div><div class="value">${orders.length}</div></div>
+ <div class="stat"><div class="label">Paid orders</div><div class="value" style="color:var(--green)">${paid.length}</div></div>
+ <div class="stat"><div class="label">Revenue (paid)</div><div class="value" style="color:var(--gold)">${revenue}</div></div>
+ <div class="stat"><div class="label">Products</div><div class="value">${products.length}</div></div>`;
+ $('orders').innerHTML=orders.length?`<table><tr><th>Order</th><th>Total</th><th>Memo</th><th>Status</th></tr>
+ ${orders.map(o=>`<tr><td>${o.id}</td><td>${o.total} ${o.asset}</td><td><code>${o.memo}</code></td><td>${o.status}</td></tr>`).join('')}</table>`
+ :'<p class="note">No orders yet.</p>';
+}
+$('asset').onchange=()=>{renderProducts();renderCart();};
+$('clearCart').onclick=()=>{cart=[];renderCart();$('paybox').innerHTML='';};
+$('checkout').onclick=()=>{
+ const merchant=$('merchant').value.trim();
+ if(!looksLikeAccountAddress(merchant)){$('paybox').innerHTML='<p class="note" style="color:var(--red)">Enter the merchant G... address first.</p>';return;}
+ const t=cartTotals(cart);
+ if(!t.count){$('paybox').innerHTML='<p class="note">Add a product first.</p>';return;}
+ const id=Date.now().toString(36).toUpperCase();
+ const memo=orderMemo(id);
+ const order={id,createdAt:new Date().toISOString(),total:t.total,asset:asset(),memo,status:'awaiting payment',merchant,network:$('net').value};
+ orders.unshift(order); save(); renderDashboard();
+ const uri=sep7PayUri({destination:merchant,amount:t.total,memo,assetCode:asset(),assetIssuer:USDC_ISSUER});
+ $('paybox').innerHTML=`<div class="card" style="margin:16px 0 0"><h2>Pay ${t.total} ${asset()}</h2>
+ <p class="note">Order <strong>${id}</strong> · Memo (must be included): <code>${memo}</code><br>
+ Destination: <code>${merchant}</code></p>
+ <div class="row"><img alt="Payment QR code" width="180" height="180" style="border-radius:12px;background:#fff;padding:8px"
+ src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(uri)}"/>
+ <div><p><a href="${uri}"><button>Open in Stellar wallet</button></a></p>
+ <p class="note">After paying, paste the transaction hash in Verify below to mark the order paid.</p></div></div></div>`;
+};
+$('verify').onclick=async()=>{
+ const hash=$('txhash').value.trim().toLowerCase();
+ if(!/^[0-9a-f]{64}$/.test(hash)){$('verifymsg').textContent='Enter a valid 64-character transaction hash.';return;}
+ $('verifymsg').textContent='Checking the ledger…';
+ try{
+  const horizon=HORIZON[$('net').value];
+  const [txRes,opsRes]=await Promise.all([fetch(`${horizon}/transactions/${hash}`),fetch(`${horizon}/transactions/${hash}/operations?limit=100`)]);
+  if(!txRes.ok)throw new Error('not found');
+  const tx=await txRes.json(); const ops=(await opsRes.json())._embedded.records;
+  const order=orders.find(o=>o.memo===tx.memo);
+  const payment=ops.find(op=>op.type==='payment');
+  if(order&&payment&&payment.to===order.merchant&&parseFloat(payment.amount)>=order.total-1e-7&&tx.successful){
+    order.status='paid'; order.txHash=hash; save(); renderDashboard();
+    $('verifymsg').innerHTML=`<span style="color:var(--green)">Payment verified on-chain. Order ${order.id} is PAID: ${payment.amount} ${order.asset}.</span>`;
+  }else{
+    $('verifymsg').textContent=`Transaction found (successful: ${tx.successful}, memo: ${tx.memo||'none'}) but it does not settle a known order. Check destination, amount and memo.`;
+  }
+ }catch(e){$('verifymsg').textContent='Transaction not found on this network yet. Wait a few seconds and retry.';}
+};
+$('addProduct').onclick=()=>{
+ const name=$('pname').value.trim(), price=parseFloat($('pprice').value);
+ if(!name||!(price>0))return;
+ products.push({name,price,desc:'Added by merchant'}); save(); renderProducts(); renderDashboard();
+ $('pname').value='';$('pprice').value='';
+};
+$('exportCsv').onclick=()=>{
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([ordersToCsv(orders)],{type:'text/csv'}));
+ a.download='stellar-storefront-orders.csv'; a.click();
+};
+renderProducts(); renderCart(); renderDashboard();
+</script></body></html>
