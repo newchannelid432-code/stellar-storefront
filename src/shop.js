@@ -27,3 +27,22 @@ export function ordersToCsv(orders = []) {
     .map(esc).join(','));
   return ['order_id,created_at,total,asset,memo,status,tx_hash', ...rows].join('\n');
 }
+
+function explorerBase(network = 'public') {
+  return `https://stellar.expert/explorer/${network === 'testnet' ? 'testnet' : 'public'}`;
+}
+
+export function explorerAccountUrl(address, network = 'public') {
+  return `${explorerBase(network)}/account/${encodeURIComponent(address)}`;
+}
+
+export function explorerTxUrl(txHash, network = 'public') {
+  return `${explorerBase(network)}/tx/${encodeURIComponent(txHash)}`;
+}
+
+export function explorerAssetUrl(assetCode, assetIssuer, network = 'public') {
+  if (!assetCode || assetCode === 'XLM' || !assetIssuer) {
+    return `${explorerBase(network)}/asset/XLM`;
+  }
+  return `${explorerBase(network)}/asset/${encodeURIComponent(assetCode)}-${encodeURIComponent(assetIssuer)}`;
+}
